@@ -355,17 +355,17 @@ class _LoggedLayoutView(discord.ui.LayoutView):
 def info_view(title: str, body: str, color: int = 0x9C7CFF, footer: str = "") -> discord.ui.LayoutView:
     view = _LoggedLayoutView()
     container = discord.ui.Container(accent_color=color)
-    container.add_item(discord.ui.TextDisplay(f"## {title}"))
-    container.add_item(discord.ui.Separator())
-    container.add_item(discord.ui.TextDisplay(_fit_text(body.strip())))
+    container.add_item(discord.ui.TextDisplay(f"### {title}"))
+    container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+    container.add_item(discord.ui.TextDisplay(_fit_text(body.strip(), 46)))
     if footer:
-        container.add_item(discord.ui.Separator())
-        container.add_item(discord.ui.TextDisplay(_fit_text(f"-# {footer}")))
+        container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+        container.add_item(discord.ui.TextDisplay(_fit_text(f"-# {footer}", 46)))
     view.add_item(container)
     return view
 
 
-def _fit_text(value, width: int = 64) -> str:
+def _fit_text(value, width: int = 46) -> str:
     """Hard-wrap long lines so cards stay readable on narrow screens."""
     out = []
     for raw in str(value or "").splitlines():
@@ -383,23 +383,20 @@ def _fit_text(value, width: int = 64) -> str:
 def engines_body() -> str:
     lines = [
         "**DETECTION COVERAGE**",
-        "• Luraph v14.3, v14.7, v14.8, v14.9, v15, v15.1",
-        "• MoonSec V3",
-        "• Centurion",
-        "• MoonVeil v1.4.5 (v2.1.1 recognized)",
-        "• IronBrew1, IronBrew2",
-        "• Ironveil v1",
-        "• 77fuscator",
-        "• Fulcrum Deobfuscator",
-        "• Jayfuscator",
+        "\u2022 Luraph v14.3, v14.7, v14.8,",
+        "  v14.9, v15, v15.1",
+        "\u2022 MoonSec V3 \u00b7 Centurion",
+        "\u2022 MoonVeil \u00b7 IronBrew1 \u00b7 IronBrew2",
+        "\u2022 Ironveil v1 \u00b7 77fuscator",
+        "\u2022 Fulcrum Deobfuscator \u00b7 Jayfuscator",
         "",
         "**ENV LOGGER**",
-        "• .l with a Lua file, raw URL, or pasted code. Runs the script in a sandbox and records decoded strings, loadstring payloads, _G writes, remotes and links.",
+        "\u2022 `.l` runs a Lua file in a sandbox and records decoded strings, loadstring payloads, `_G` writes, remotes and links.",
         "",
         "**COMMANDS**",
-        "• .detect or .d. Identifies the obfuscator.",
-        "• .beautify or .b. Formats source.",
-        "• .get. Fetches raw source and resolves embedded loaders.",
+        "\u2022 `.detect` \u2014 identify the engine",
+        "\u2022 `.beautify` \u2014 format source",
+        "\u2022 `.get` \u2014 fetch source, resolve loaders",
     ]
     return "\n".join(lines)
 
@@ -899,7 +896,7 @@ def result_view(filename: str, label: str, size: int, code_text, file_name, elap
     """Create a compact result card with a clear hierarchy on narrow screens."""
     view = _LoggedLayoutView()
     container = discord.ui.Container(accent_color=0x57F287)
-    container.add_item(discord.ui.TextDisplay(f"## ✅ {label}"))
+    container.add_item(discord.ui.TextDisplay(f"### ✅ {label}"))
     output_name = (file_name or filename or "").strip()
     summary = f"**Output** · `{output_name[:64]}` · {_human_size(size)}"
     if source_name and source_name.strip() and source_name.strip() != output_name:
@@ -909,13 +906,13 @@ def result_view(filename: str, label: str, size: int, code_text, file_name, elap
     container.add_item(discord.ui.TextDisplay(summary))
     container.add_item(discord.ui.Separator())
     if code_text is not None:
-        container.add_item(discord.ui.TextDisplay(f"```lua\n{_fit_text(code_text, 72)}\n```"))
+        container.add_item(discord.ui.TextDisplay(f"```lua\n{_fit_text(code_text, 46)}\n```"))
     if file_name is not None:
         container.add_item(discord.ui.File(discord.UnfurledMediaItem(f"attachment://{file_name}")))
         container.add_item(discord.ui.TextDisplay("📎 **Output file attached**"))
     if online_copy and online_copy[1]:
         container.add_item(_online_action_row(online_copy))
-    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
     container.add_item(discord.ui.TextDisplay("-# Review the output before running it."))
     view.add_item(container)
     return view
@@ -995,13 +992,13 @@ async def _deliver_deobf_output(
 def error_view(title: str, detail: str) -> discord.ui.LayoutView:
     view = _LoggedLayoutView()
     container = discord.ui.Container(accent_color=0xED4245)
-    container.add_item(discord.ui.TextDisplay(f"## ⚠️ {title}"))
-    container.add_item(discord.ui.Separator())
-    safe_detail = _fit_text(str(detail or "No diagnostic details were provided.").strip()[-900:])
+    container.add_item(discord.ui.TextDisplay(f"### ⚠️ {title}"))
+    container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+    safe_detail = _fit_text(str(detail or "No diagnostic details were provided.").strip()[-600:], 46)
     safe_detail = safe_detail.replace("```", "`\u200b``")
-    container.add_item(discord.ui.TextDisplay(f"```text\n{safe_detail}\n```"))
-    container.add_item(discord.ui.Separator())
-    container.add_item(discord.ui.TextDisplay("**Try next**\n`.detect` identifies the engine · `.help` lists commands"))
+    container.add_item(discord.ui.TextDisplay(safe_detail))
+    container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+    container.add_item(discord.ui.TextDisplay("-# .detect identifies · .help lists commands"))
     view.add_item(container)
     return view
 
@@ -1063,7 +1060,7 @@ def detect_view(filename: str, rows, basis: str = "", elapsed: str = "") -> disc
     container = discord.ui.Container(accent_color=0x57F287)
     container.add_item(discord.ui.TextDisplay("### \U0001f552 Detection complete"))
     container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
-    container.add_item(discord.ui.TextDisplay(_fit_text(_detect_summary_text(rows))))
+    container.add_item(discord.ui.TextDisplay(_fit_text(_detect_summary_text(rows), 46)))
     view.add_item(container)
     return view
 
@@ -1073,7 +1070,7 @@ PREVIEW_CHAR_LIMIT = 3600
 
 def _preview_block(source_text: str, total_lines: int) -> str:
     preview = "\n".join((source_text or "").splitlines()[:5])
-    block = _fit_text(preview, 72) if preview else "(the file has no readable text lines)"
+    block = _fit_text(preview, 46) if preview else "(the file has no readable text lines)"
     if len(block) > PREVIEW_CHAR_LIMIT:
         # Discord rejects any component content over 4000 chars, so long
         # minified lines get cut instead of breaking the whole card.
@@ -1098,19 +1095,19 @@ def get_view(host_line, source_text, total_lines, elapsed, file_name, detection_
     """`.get` result card: fetched file with a five-line preview, timing and detection."""
     view = _LoggedLayoutView()
     container = discord.ui.Container(accent_color=0x57F287)
-    container.add_item(discord.ui.TextDisplay("## \u2705 Script fetched"))
+    container.add_item(discord.ui.TextDisplay("### \u2705 Script fetched"))
     container.add_item(discord.ui.TextDisplay(host_line))
-    container.add_item(discord.ui.Separator())
-    container.add_item(discord.ui.TextDisplay(f"**Preview (first 5 lines):**\n```lua\n{_preview_block(source_text, total_lines)}\n```"))
-    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+    container.add_item(discord.ui.TextDisplay(f"**Preview**\n```lua\n{_preview_block(source_text, total_lines)}\n```"))
+    container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
     container.add_item(discord.ui.TextDisplay(f"-# Fetched in {elapsed} at {BRAND_INVITE}"))
     if file_name:
         container.add_item(discord.ui.File(discord.UnfurledMediaItem(f"attachment://{file_name}")))
     if online and online[1]:
         container.add_item(_online_action_row(online))
     if detection_text:
-        container.add_item(discord.ui.Separator())
-        container.add_item(discord.ui.TextDisplay(f"**Detection complete**\n{_fit_text(detection_text)}"))
+        container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+        container.add_item(discord.ui.TextDisplay(f"**Detection**\n{_fit_text(detection_text, 46)}"))
     view.add_item(container)
     return view
 
@@ -1119,11 +1116,11 @@ def envlog_view(file_name, source_text, total_lines, elapsed) -> discord.ui.Layo
     """Env Logger result card: preview, generation time, attached trace file."""
     view = _LoggedLayoutView()
     container = discord.ui.Container(accent_color=0x57F287)
-    container.add_item(discord.ui.TextDisplay("## \u2705 ENV LOGS COMPLETED!"))
-    container.add_item(discord.ui.Separator())
-    container.add_item(discord.ui.TextDisplay(f"**Preview (first 5 lines):**\n```lua\n{_preview_block(source_text, total_lines)}\n```"))
-    container.add_item(discord.ui.Separator())
-    container.add_item(discord.ui.TextDisplay(f"-# This file was generated in {elapsed} at {BRAND_INVITE}"))
+    container.add_item(discord.ui.TextDisplay("### \u2705 ENV LOGS COMPLETED!"))
+    container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+    container.add_item(discord.ui.TextDisplay(f"**Preview**\n```lua\n{_preview_block(source_text, total_lines)}\n```"))
+    container.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+    container.add_item(discord.ui.TextDisplay(f"-# Generated in {elapsed} at {BRAND_INVITE}"))
     if file_name:
         container.add_item(discord.ui.File(discord.UnfurledMediaItem(f"attachment://{file_name}")))
     view.add_item(container)
@@ -1827,7 +1824,7 @@ async def get_cmd(ctx: commands.Context, *, url: str = "") -> None:
     if attachment is not None:
         status_card = info_view("⏳ Reading source", "Loading the attached file.")
     else:
-        status_card = info_view("⏳ Fetching source", "Checking the URL and resolving embedded links.")
+        status_card = info_view("⏳ Fetching source", "Resolving the URL and embedded links.")
     try:
         status = await ctx.reply(view=status_card, mention_author=False)
     except discord.HTTPException:
@@ -1945,7 +1942,7 @@ async def detect(ctx: commands.Context, *, url: str = "") -> None:
             if size > LOCAL_INPUT_BYTES:
                 await ctx.reply(view=error_view("Input too large", f"Maximum input size: {_human_size(LOCAL_INPUT_BYTES)}. Detection runs locally."), mention_author=False)
                 return
-            detect_status_card = info_view("⏳ Analyzing source", f"**File** · `{filename[:64]}`\n**Size** · {_human_size(size)}\nComparing the source structure against supported engines.")
+            detect_status_card = info_view("⏳ Analyzing source", f"**File** · `{filename[:40]}`\n**Size** · {_human_size(size)}\nComparing against supported engines.")
             try:
                 status = await ctx.reply(view=detect_status_card, mention_author=False)
             except discord.HTTPException:
@@ -2113,7 +2110,7 @@ async def env_logger_command(ctx: commands.Context, *, source: str = "") -> None
         )
         return
 
-    envlog_status_card = info_view("⏳ Env Logger", "Running your script in a sandbox and recording everything it does.")
+    envlog_status_card = info_view("⏳ Env Logger", "Running the script in a sandbox.")
     try:
         status = await ctx.reply(view=envlog_status_card, mention_author=False)
     except discord.HTTPException:
