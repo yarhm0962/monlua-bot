@@ -1083,6 +1083,17 @@ def _preview_block(source_text: str, total_lines: int) -> str:
     return block
 
 
+async def _edit_or_send(status, ctx, **kwargs) -> None:
+    """Edit the status card; if the card can no longer be edited, resend fresh."""
+    try:
+        await status.edit(**kwargs)
+    except discord.HTTPException:
+        try:
+            await ctx.send(**kwargs)
+        except discord.HTTPException:
+            pass
+
+
 def get_view(host_line, source_text, total_lines, elapsed, file_name, detection_text, online=None) -> discord.ui.LayoutView:
     """`.get` result card: fetched file with a five-line preview, timing and detection."""
     view = _LoggedLayoutView()
@@ -1246,10 +1257,18 @@ def _validate_public_url(url: str, allow_any_ext: bool = False) -> tuple[str, st
             raise ValueError("The raw URL must point directly to a `.lua`, `.luau`, or `.txt` file.")
     if suffix not in ALLOWED_EXTENSIONS:
         filename = "paste.lua"
-    try:
-        addresses = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise ValueError("Could not resolve the URL host.") from exc
+    # A transient DNS hiccup used to fail the whole fetch; resolve with retries.
+    addresses: Optional[list] = None
+    for dns_attempt in range(3):
+        try:
+            addresses = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+            break
+        except OSError:
+            if dns_attempt == 2:
+                break
+            time.sleep(0.5)
+    if not addresses:
+        raise ValueError("Could not resolve the URL host.")
     for item in addresses:
         ip = ipaddress.ip_address(item[4][0].split("%", 1)[0])
         if not ip.is_global:
@@ -1412,7 +1431,7 @@ def _download_get_source(
     url: str,
     destination: Path,
     max_loader_depth: int = 4,
-    request_timeout: int = 15,
+    request_timeout: int = 25,
     chain_budget_seconds: int = 120,
 ) -> tuple[str, int, int, Optional[str]]:
     """Fetch raw source, then follow every embedded loadstring link that works.
@@ -1447,7 +1466,7 @@ def _download_get_source(
                 try:
                     filename, _size = _download_url(
                         validated_url, stage, allow_any_ext=True,
-                        timeout=request_timeout, max_attempts=2,
+                        timeout=request_timeout, max_attempts=3,
                     )
                     body = stage.read_bytes()
                 except (ValueError, OSError) as exc:
@@ -1486,13 +1505,13 @@ def _download_get_source(
         return last_filename, len(last_body), resolved_depth, note
 
 
-def _download_url(url: str, destination: Path, allow_any_ext: bool = False, timeout: int = URL_TIMEOUT, max_attempts: int = 2) -> tuple[str, int]:
+def _download_url(url: str, destination: Path, allow_any_ext: bool = False, timeout: int = URL_TIMEOUT, max_attempts: int = 3) -> tuple[str, int]:
     current_url = url
     last_net_error: Optional[Exception] = None
     opener = urllib.request.build_opener(_NoRedirect)
-    for attempt in range(max_attempts):  # one retry for transient network drops
+    for attempt in range(max_attempts):  # retries absorb transient network drops
         if attempt:
-            time.sleep(2)             # brief backoff, then the same ladder again
+            time.sleep(2 * attempt)   # stepped backoff, then the same ladder again
         for _ in range(4):
             current_url, filename = _validate_public_url(current_url, allow_any_ext=allow_any_ext)
             response = None
@@ -1526,7 +1545,9 @@ def _download_url(url: str, destination: Path, allow_any_ext: bool = False, time
                     continue
             if response is None:
                 if refused is None:
-                    continue          # both user agents hit network errors: retry via the outer loop
+                    continue          # every user agent hit a network error: retry via the outer loop
+                if refused.code in (429, 500, 502, 503, 504):
+                    continue          # transient server-side failure: retry via the outer loop
                 code = refused.code
                 raise ValueError(
                     f"Could not download the raw file (HTTP {code}). The host refuses automated downloads; "
@@ -1804,9 +1825,13 @@ async def get_cmd(ctx: commands.Context, *, url: str = "") -> None:
 
     url = _command_input_url(url)
     if attachment is not None:
-        status = await ctx.reply(view=info_view("⏳ Reading source", "Loading the attached file."), mention_author=False)
+        status_card = info_view("⏳ Reading source", "Loading the attached file.")
     else:
-        status = await ctx.reply(view=info_view("⏳ Fetching source", "Checking the URL and resolving embedded links."), mention_author=False)
+        status_card = info_view("⏳ Fetching source", "Checking the URL and resolving embedded links.")
+    try:
+        status = await ctx.reply(view=status_card, mention_author=False)
+    except discord.HTTPException:
+        status = await ctx.send(view=status_card)
     temporary = Path(tempfile.gettempdir()) / f"get_{time.time_ns() % 10**10}.bin"
     fetch_started = time.monotonic()
     try:
@@ -1845,7 +1870,7 @@ async def get_cmd(ctx: commands.Context, *, url: str = "") -> None:
 
         upload_limit = int(getattr(ctx.guild, "filesize_limit", 8 * 1024 * 1024) or (8 * 1024 * 1024))
         if size <= upload_limit:
-            await status.edit(
+            await _edit_or_send(status, ctx,
                 content=None,
                 view=get_view(host_line, source_text, total_lines, fetch_elapsed, safe_name, detection_text),
                 attachments=[discord.File(fp=str(temporary), filename=safe_name)],
@@ -1858,17 +1883,20 @@ async def get_cmd(ctx: commands.Context, *, url: str = "") -> None:
                 except Exception:
                     online = ("", "", "")
             if online[1]:
-                await status.edit(
+                await _edit_or_send(status, ctx,
                     content=None,
                     view=get_view(host_line, source_text, total_lines, fetch_elapsed, None, detection_text, online=online),
                 )
             else:
-                await status.edit(content=None, view=error_view("Source exceeds the upload limit", "Too large to attach here, and the online upload did not accept it."))
+                await _edit_or_send(status, ctx, content=None, view=error_view("Source exceeds the upload limit", "Too large to attach here, and the online upload did not accept it."))
     except Exception as exc:
+        print(f".get failed: {type(exc).__name__}: {str(exc)[:300]}", flush=True)
+        traceback.print_exc()
         if _is_size_limit_error(exc):
-            await status.edit(content=None, view=error_view("Input too large", str(exc)[:400]))
+            fail_card = error_view("Input too large", str(exc)[:400])
         else:
-            await status.edit(content=None, view=error_view("Could not fetch source", f"{type(exc).__name__}: {str(exc)[:700]}"))
+            fail_card = error_view("Could not fetch source", f"{type(exc).__name__}: {str(exc)[:700]}")
+        await _edit_or_send(status, ctx, content=None, view=fail_card)
     finally:
         try:
             temporary.unlink()
@@ -1917,22 +1945,27 @@ async def detect(ctx: commands.Context, *, url: str = "") -> None:
             if size > LOCAL_INPUT_BYTES:
                 await ctx.reply(view=error_view("Input too large", f"Maximum input size: {_human_size(LOCAL_INPUT_BYTES)}. Detection runs locally."), mention_author=False)
                 return
-            status = await ctx.reply(view=info_view("⏳ Analyzing source", f"**File** · `{filename[:64]}`\n**Size** · {_human_size(size)}\nComparing the source structure against supported engines."), mention_author=False)
+            detect_status_card = info_view("⏳ Analyzing source", f"**File** · `{filename[:64]}`\n**Size** · {_human_size(size)}\nComparing the source structure against supported engines.")
+            try:
+                status = await ctx.reply(view=detect_status_card, mention_author=False)
+            except discord.HTTPException:
+                status = await ctx.send(view=detect_status_card)
             start_time = time.monotonic()
             try:
                 async with job_slots:
                     rows, basis = await _detect_scores(input_path)
             except ValueError as exc:
-                await status.edit(content=None, view=error_view("Detection scan failed", str(exc)[:900]))
+                await _edit_or_send(status, ctx, content=None, view=error_view("Detection scan failed", str(exc)[:900]))
                 return
             elapsed_seconds = max(1, int(time.monotonic() - start_time))
             elapsed = f"{elapsed_seconds}s" if elapsed_seconds < 120 else f"{elapsed_seconds // 60}m {elapsed_seconds % 60}s"
             try:
-                await status.edit(content=None, view=detect_view(filename, rows, basis, elapsed))
-            except discord.HTTPException:
+                await _edit_or_send(status, ctx, content=None, view=detect_view(filename, rows, basis, elapsed))
+            except Exception:
                 best_label = rows[0][2] if rows else "nothing"
                 best_pct = int(round(rows[0][1] * 100)) if rows else 0
-                await status.edit(content=None, view=info_view("Detection result", f"**Best match** · {best_label}\n**Confidence** · {best_pct}%\nThe full report is not supported by this client.", color=0xFAA61A))
+                fallback_card = info_view("Detection result", f"**Best match** · {best_label}\n**Confidence** · {best_pct}%\nThe full report is not supported by this client.", color=0xFAA61A)
+                await _edit_or_send(status, ctx, content=None, view=fallback_card)
         except discord.HTTPException:
             print("Discord permission error during .detect: cannot read/send messages.", flush=True)
 
@@ -2080,10 +2113,11 @@ async def env_logger_command(ctx: commands.Context, *, source: str = "") -> None
         )
         return
 
-    status = await ctx.reply(
-        view=info_view("⏳ Env Logger", "Running your script in a sandbox and recording everything it does."),
-        mention_author=False,
-    )
+    envlog_status_card = info_view("⏳ Env Logger", "Running your script in a sandbox and recording everything it does.")
+    try:
+        status = await ctx.reply(view=envlog_status_card, mention_author=False)
+    except discord.HTTPException:
+        status = await ctx.send(view=envlog_status_card)
     try:
         async with ctx.typing():
             if attachments:
@@ -2154,11 +2188,11 @@ async def env_logger_command(ctx: commands.Context, *, source: str = "") -> None
                     # leave it in place.
                     return
     except subprocess.TimeoutExpired:
-        await status.edit(content=None, view=error_view("Env Logger", f"The run exceeded the {ENVLOGGER_TIMEOUT}s limit."))
+        await _edit_or_send(status, ctx, content=None, view=error_view("Env Logger", f"The run exceeded the {ENVLOGGER_TIMEOUT}s limit."))
     except ValueError as exc:
-        await status.edit(content=None, view=error_view("Env Logger", str(exc)[:900]))
+        await _edit_or_send(status, ctx, content=None, view=error_view("Env Logger", str(exc)[:900]))
     except RuntimeError as exc:
-        await status.edit(content=None, view=error_view("Env Logger", str(exc)[:900]))
+        await _edit_or_send(status, ctx, content=None, view=error_view("Env Logger", str(exc)[:900]))
     except discord.Forbidden:
         print("Discord permission error during .l: cannot read or send messages or attachments.", flush=True)
     except discord.HTTPException as exc:
@@ -2167,10 +2201,7 @@ async def env_logger_command(ctx: commands.Context, *, source: str = "") -> None
         raise
     except Exception as exc:
         print(f"Unexpected .l error: {type(exc).__name__}: {exc}\n{traceback.format_exc()}", flush=True)
-        try:
-            await status.edit(content=None, view=error_view("Env Logger", "An unexpected error occurred. Check the service logs."))
-        except discord.HTTPException:
-            pass
+        await _edit_or_send(status, ctx, content=None, view=error_view("Env Logger", "An unexpected error occurred. Check the service logs."))
 
 
 @bot.command(name="deobfs", aliases=["deobfuscators", "engines"])
@@ -2383,6 +2414,7 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError) 
         return
     original = getattr(error, "original", error)
     print(f"Command error: {type(original).__name__}: {original}", flush=True)
+    traceback.print_exception(type(original), original, original.__traceback__, file=sys.stderr)
     if _is_size_limit_error(original):
         try:
             await ctx.reply(view=error_view("Input too large", str(original)[:400]), mention_author=False)
